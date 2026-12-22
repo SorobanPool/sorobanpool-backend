@@ -27,7 +27,13 @@ handler; routes without it use the standard tier.
 | `/v1/auth/otp/verify` | POST | no | **strict** | `RATE_LIMIT_AUTH_PER_MIN` | 20 |
 | `/v1/auth/passkey/login/options` | POST | no | **strict** | `RATE_LIMIT_AUTH_PER_MIN` | 20 |
 | `/v1/auth/passkey/login/verify` | POST | no | **strict** | `RATE_LIMIT_AUTH_PER_MIN` | 20 |
-| All other `/v1/*` routes | any | varies | **standard** | `RATE_LIMIT_PER_MIN` | 300 |
+| All other `/v1/*` routes | any | varies | **role tier** | role env var | see below |
+
+Authenticated requests use the highest applicable role tier: ADMIN (600), ARBITER (400), SUPPLIER (300), or TRADER
+(200). Anonymous and otherwise unclassified requests use `RATE_LIMIT_PER_MIN` (300). The active limit is returned in
+`X-RateLimit-Limit`, with `X-RateLimit-Remaining` and `X-RateLimit-Reset`. Configure the tiers with
+`RATE_LIMIT_ADMIN_PER_MIN`, `RATE_LIMIT_ARBITER_PER_MIN`, `RATE_LIMIT_SUPPLIER_PER_MIN`, and
+`RATE_LIMIT_TRADER_PER_MIN`.
 
 The `@StrictRateLimit()` decorator is applied in `src/app/auth.controller.ts` (OTP routes) and
 `src/app/passkey.controller.ts` (passkey login routes). The guard (`RateLimitGuard`) checks the route's metadata

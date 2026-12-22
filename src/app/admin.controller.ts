@@ -366,6 +366,15 @@ export class AdminController {
     return { status: 'TAKEN_DOWN' };
   }
 
+  @Roles('ADMIN') @Post('admin/offers/:id/duplicate-override') @HttpCode(200)
+  async duplicateOverride(@CurrentUser() admin: AuthedUser, @Param('id') id: string) {
+    const offer = await this.s.prisma.offer.findUnique({ where: { id } });
+    if (!offer) throw new NotFoundException('offer not found');
+    await this.s.prisma.offer.update({ where: { id }, data: { duplicateOverride: true } });
+    await this.audit(admin.id, 'offer.duplicate_override', id, {});
+    return { id, duplicateOverride: true };
+  }
+
   /**
    * FX quote history, newest first (#125): each NGN/USD rate the fx-refresh job or offer publishing recorded, with its
    * sources and the divergence between them. Read-only. Refreshes blocked by divergence have no rate, so they are in

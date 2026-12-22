@@ -194,13 +194,25 @@ model Offer {
   status           OfferStatus @default(DRAFT)
   archivedAt       DateTime?
   priceOutlierFlag Boolean     @default(false)
+  duplicateOverride Boolean    @default(false)
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
   revisions        OfferRevision[]
+  viewCounts       OfferViewDaily[]
 
   @@index([status, category])
   @@index([status, startsAt, validUntil])
   @@index([priceOutlierFlag, status])
+}
+
+model OfferViewDaily {
+  offerId String
+  day     DateTime @db.Date
+  count   Int      @default(0)
+  offer   Offer    @relation(fields: [offerId], references: [id], onDelete: Cascade)
+
+  @@id([offerId, day])
+  @@index([day])
 }
 
 /// Immutable revision history for every offer change (create, update, publish).

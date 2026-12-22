@@ -2380,6 +2380,7 @@
     "/v1/offers": {
       "post": {
         "operationId": "CatalogController.create",
+        "description": "Create an offer draft. tiersNgn is limited by the configured OFFER_MAX_TIERS value (default 5, kept aligned with the on-chain contract maximum); excess tiers return fields.tiersNgn.",
         "tags": [
           "Catalog"
         ],

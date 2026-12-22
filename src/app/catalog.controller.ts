@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { type Prisma } from '../generated/prisma/client.js';
 import { offerHash } from '../catalog/offer.js';
 import { validateOffer, computeCategoryMedians, isPriceOutlier, CATEGORIES, MAX_IMAGES, MAX_IMAGE_BYTES } from '../catalog/offer-validation.js';
+import { normalizeOfferTitle } from '../catalog/offer-validation.js';
 import { combineQuotes, convertTiers, FxDivergenceError } from '../fx/fx.js';
 import type { Tier } from '../pools/pricing.js';
 import { type AuthedUser, CurrentUser, parse, Public, Roles } from './http.js';
@@ -17,7 +18,7 @@ const offerBody = z.object({
   title: z.string().min(3).max(120), brand: z.string().max(80).optional(), branded: z.boolean().default(false),
   description: z.string().min(3).max(2000), unitLabel: z.string().min(1).max(60), category: z.string().min(1).max(20),
   perishable: z.boolean().default(false), images: z.array(z.string().min(1)).max(MAX_IMAGES),
-  tiersNgn: z.array(tierNgn).min(1).max(5), moq: z.number().int().positive(), maxUnits: z.number().int().positive(),
+  tiersNgn: z.array(tierNgn).min(1), moq: z.number().int().positive(), maxUnits: z.number().int().positive(),
   maxPerMember: z.number().int().positive(), leadTimeHours: z.number().int().positive(),
   deliveryAreas: z.array(z.object({ state: z.string(), lga: z.string().optional() })).min(1),
   startsAt: z.string().datetime({ offset: true }).transform((value) => new Date(value)).optional(),
@@ -29,10 +30,17 @@ export const tiersUsdcToJson = (t: Tier[]) => t.map((x) => ({ minUnits: x.minUni
 export const tiersUsdcFromJson = (j: unknown): Tier[] =>
   (j as { minUnits: number; unitPrice: string }[]).map((t) => ({ minUnits: t.minUnits, unitPrice: BigInt(t.unitPrice) }));
 
-function check(b: OfferBody, now: Date, options?: { isDraft?: boolean }) {
+function check(b: OfferBody, now: Date, maxTiers: number, options?: { isDraft?: boolean }) {
   const tiers: Tier[] = b.tiersNgn.map((t) => ({ minUnits: t.minUnits, unitPrice: BigInt(t.priceNgn) }));
-  const r = validateOffer({ ...b, tiers }, now, undefined, options);
-  if (r.errors.length) throw new BadRequestException({ error: 'OFFER_INVALID', issues: r.errors });
+  const r = validateOffer({ ...b, tiers }, now, undefined, { ...options, maxTiers });
+  if (r.errors.length) {
+    const tierIssue = r.errors.find((issue) => issue.startsWith('tiers '));
+    throw new BadRequestException({
+      error: 'OFFER_INVALID',
+      issues: r.errors,
+      ...(tierIssue ? { fields: { tiersNgn: tierIssue } } : {}),
+    });
+  }
   return r.flags;
 }
 
@@ -104,7 +112,7 @@ export class CatalogController {
   async create(@CurrentUser() u: AuthedUser, @Body() body: unknown) {
     const b = parse(offerBody, body);
     // Issue #70: Drafts may have fewer than MIN_PHOTOS images
-    const flags = check(b, this.s.now(), { isDraft: true });
+    const flags = check(b, this.s.now(), this.s.env.OFFER_MAX_TIERS, { isDraft: true });
     const { branded: _branded, ...rest } = b;
     const offer = await this.s.prisma.offer.create({
       data: { ...rest, startsAt: b.startsAt ?? this.s.now(), supplierId: u.id, tiersNgn: b.tiersNgn, tiersUsdc: [], fxQuoteId: '', offerHash: '', deliveryAreas: b.deliveryAreas, status: 'DRAFT', priceOutlierFlag: false },
@@ -122,7 +130,7 @@ export class CatalogController {
     if (o.status !== 'DRAFT') throw new BadRequestException({ error: 'NOT_DRAFT', message: 'Only drafts can be edited; publish a new offer instead' });
     const b = parse(offerBody, body);
     // Issue #70: Drafts may have fewer than MIN_PHOTOS images
-    check({ ...b, startsAt: b.startsAt ?? o.startsAt }, this.s.now(), { isDraft: true });
+    check({ ...b, startsAt: b.startsAt ?? o.startsAt }, this.s.now(), this.s.env.OFFER_MAX_TIERS, { isDraft: true });
     const { branded: _branded, ...rest } = b;
     const updatedOffer = await this.s.prisma.offer.update({ where: { id }, data: { ...rest, tiersNgn: b.tiersNgn, deliveryAreas: b.deliveryAreas } });
     
@@ -158,6 +166,27 @@ export class CatalogController {
   async publish(@CurrentUser() u: AuthedUser, @Param('id') id: string) {
     const o = await this.mine(id, u.id);
     if (o.status !== 'DRAFT') throw new BadRequestException({ error: 'NOT_DRAFT', message: 'Already published' });
+    if (!o.duplicateOverride) {
+      const activeOffers = await this.s.prisma.offer.findMany({
+        where: { supplierId: u.id, status: 'LIVE', validUntil: { gt: this.s.now() } },
+        select: { id: true, title: true },
+      });
+      if (activeOffers.some((active) => normalizeOfferTitle(active.title) === normalizeOfferTitle(o.title))) {
+        throw new BadRequestException({
+          error: 'DUPLICATE_ACTIVE_OFFER',
+          message: 'An active offer with this title already exists',
+          fields: { title: 'An active offer with this title already exists' },
+        });
+      }
+    }
+    const publishedTierCount = (o.tiersNgn as unknown[]).length;
+    if (publishedTierCount > this.s.env.OFFER_MAX_TIERS) {
+      throw new BadRequestException({
+        error: 'OFFER_INVALID',
+        issues: [`tiers must have 1 to ${this.s.env.OFFER_MAX_TIERS} entries`],
+        fields: { tiersNgn: `tiers must not contain more than ${this.s.env.OFFER_MAX_TIERS} entries` },
+      });
+    }
     
     // Issue #69: Re-check validUntil against current time on publish
     if (o.validUntil <= this.s.now()) throw new BadRequestException({ error: 'EXPIRED', message: 'validUntil is in the past' });
@@ -339,6 +368,13 @@ export class CatalogController {
   async one(@Param('id') id: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const o = await this.s.prisma.offer.findUnique({ where: { id } });
     if (!o || o.status === 'DRAFT' || o.status === 'ARCHIVED' || o.startsAt > this.s.now()) throw new NotFoundException('offer not found');
+    const day = this.s.now().toISOString().slice(0, 10);
+    await this.s.prisma.$executeRaw`
+      INSERT INTO "OfferViewDaily" ("offerId", "day", "count")
+      VALUES (${id}, ${day}::date, 1)
+      ON CONFLICT ("offerId", "day") DO UPDATE
+      SET "count" = "OfferViewDaily"."count" + 1
+    `;
     const result = publicOffer(o);
     
     // Issue #68: ETag support for conditional GET
@@ -351,6 +387,18 @@ export class CatalogController {
     }
     
     return result;
+  }
+
+  @Roles('SUPPLIER') @Get('offers/:id/views')
+  async views(@CurrentUser() u: AuthedUser, @Param('id') id: string) {
+    await this.mine(id, u.id);
+    const rows = await this.s.prisma.$queryRaw<Array<{ day: Date; count: number }>>`
+      SELECT "day", "count"
+      FROM "OfferViewDaily"
+      WHERE "offerId" = ${id}
+      ORDER BY "day" DESC
+    `;
+    return { offerId: id, daily: rows.map((row) => ({ day: row.day.toISOString().slice(0, 10), count: row.count })) };
   }
 
   /**
