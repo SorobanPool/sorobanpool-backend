@@ -1,6 +1,12 @@
 import type { DecodedEvent } from './decode.js';
 import { activityFromEvent, type BondRow, type PoolRow, type PoolState, type ReadStore, type SignerMismatchReason } from './read-model.js';
 import { credentialIdFromEventKey } from '../wallets/smart-wallet.js';
+import type { PoolPreviewCache } from '../pools/preview-cache.js';
+
+const COMMIT_EVENTS: ReadonlySet<string> = new Set([
+  'group_buy.committed',
+  'group_buy.commit_up',
+]);
 
 type Handler = (ev: DecodedEvent, s: ReadStore) => Promise<void>;
 
@@ -193,7 +199,10 @@ async function bondOf(s: ReadStore, supplier: string): Promise<BondRow> {
 }
 
 export class Projector {
-  constructor(private readonly store: ReadStore) {}
+  constructor(
+    private readonly store: ReadStore,
+    private readonly previewCache?: PoolPreviewCache,
+  ) {}
 
   /** Applies one event idempotently and atomically: a failing handler leaves no trace (not even the processed mark). */
   async apply(ev: DecodedEvent): Promise<boolean> {
@@ -203,7 +212,7 @@ export class Projector {
       if (IGNORED_EVENTS.has(name)) return false;
       throw new Error(`no projector handler for ${name}`);
     }
-    return this.store.atomically(async (s) => {
+    const applied = await this.store.atomically(async (s) => {
       if (await s.markProcessed(ev.id, { ledger: ev.ledger, contract: ev.contract, topic: ev.event })) return false;
       await handler(ev, s);
       const p = ev.contract === 'group_buy' ? await s.pool(BigInt(ev.key as bigint)) : undefined;
@@ -214,6 +223,10 @@ export class Projector {
       }
       return true;
     });
+    if (applied && this.previewCache && COMMIT_EVENTS.has(name)) {
+      this.previewCache.evictPool(BigInt(ev.key as bigint));
+    }
+    return applied;
   }
 }
 

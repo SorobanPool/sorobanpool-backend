@@ -2,6 +2,8 @@ import type { Tier } from '../pools/pricing.js';
 
 export const MAX_TIERS = 5;
 export const MAX_VALIDITY_DAYS = 14;
+export const PERISHABLE_MAX_VALIDITY_DAYS = 3;
+export const PERISHABLE_MAX_LEAD_TIME_HOURS = 24;
 export const MIN_PHOTOS = 2;
 export const MAX_IMAGES = 10;
 /** Total bytes allowed for an offer's images; configurable ops limit to stop image hoarding. */
@@ -36,6 +38,31 @@ export const CATEGORIES: readonly CategoryInfo[] = [
 
 export const ALLOWED_CATEGORIES = CATEGORIES.map((c) => c.id);
 
+export interface CategoryValidationRule {
+  maxValidityDays: number;
+  maxLeadTimeHours: number;
+  requireHandlingInstructions: boolean;
+}
+
+/** O(1) category-keyed validation rules; perishable categories enforce shorter windows and handling text. */
+export const CATEGORY_VALIDATION_RULES: Readonly<Record<string, CategoryValidationRule>> =
+  Object.fromEntries(
+    CATEGORIES.map((c) => [
+      c.id,
+      c.perishable
+        ? {
+            maxValidityDays: PERISHABLE_MAX_VALIDITY_DAYS,
+            maxLeadTimeHours: PERISHABLE_MAX_LEAD_TIME_HOURS,
+            requireHandlingInstructions: true,
+          }
+        : {
+            maxValidityDays: MAX_VALIDITY_DAYS,
+            maxLeadTimeHours: Number.POSITIVE_INFINITY,
+            requireHandlingInstructions: false,
+          },
+    ]),
+  );
+
 /** v1 excludes regulated goods; keep this list conservative and reviewed by ops. */
 export const BANNED_KEYWORDS = [
   'alcohol', 'beer', 'wine', 'spirit', 'whisky', 'vodka', 'gin', 'cigarette', 'tobacco', 'snuff',
@@ -56,6 +83,7 @@ export interface OfferDraft {
   maxUnits: number;
   maxPerMember: number;
   leadTimeHours: number;
+  handlingInstructions?: string;
   startsAt?: Date;
   validUntil: Date;
 }
@@ -108,7 +136,8 @@ export function validateOffer(
   const errors = validateTiers(draft.tiers, draft.moq, draft.maxUnits);
   const flags: string[] = [];
 
-  if (!(ALLOWED_CATEGORIES as readonly string[]).includes(draft.category)) {
+  const categoryRule = CATEGORY_VALIDATION_RULES[draft.category];
+  if (!categoryRule) {
     errors.push(`category "${draft.category}" is not allowed in v1`);
   }
   
@@ -125,17 +154,28 @@ export function validateOffer(
   if (!draft.unitLabel.trim()) errors.push('unit label is required (e.g. "50kg bag")');
   if (draft.branded && !draft.brand?.trim()) errors.push('brand is required for branded goods');
   if (draft.leadTimeHours <= 0) errors.push('lead time must be positive');
+  if (
+    categoryRule &&
+    Number.isFinite(categoryRule.maxLeadTimeHours) &&
+    draft.leadTimeHours > categoryRule.maxLeadTimeHours
+  ) {
+    errors.push(`lead time for "${draft.category}" cannot exceed ${categoryRule.maxLeadTimeHours} hours`);
+  }
+  if (categoryRule?.requireHandlingInstructions && !draft.handlingInstructions?.trim()) {
+    errors.push(`handling instructions are required for perishable category "${draft.category}"`);
+  }
   if (draft.maxPerMember <= 0 || draft.maxPerMember > draft.maxUnits) {
     errors.push('maxPerMember must be between 1 and maxUnits');
   }
   
-  // Issue #69: Enforce MAX_VALIDITY_DAYS maximum
+  // Issue #69 & #246: Enforce category-specific or default MAX_VALIDITY_DAYS maximum
+  const maxValidityDays = categoryRule?.maxValidityDays ?? MAX_VALIDITY_DAYS;
   const startsAt = draft.startsAt?.getTime();
   if (startsAt !== undefined && !Number.isFinite(startsAt)) errors.push('startsAt must be a valid date');
   const effectiveStart = Math.max(now.getTime(), startsAt !== undefined && Number.isFinite(startsAt) ? startsAt : now.getTime());
   const days = (draft.validUntil.getTime() - effectiveStart) / 86_400_000;
   if (days <= 0) errors.push(draft.startsAt && startsAt !== undefined && startsAt > now.getTime() ? 'validUntil must be after startsAt' : 'validUntil must be in the future');
-  if (days > MAX_VALIDITY_DAYS) errors.push(`offers are valid for at most ${MAX_VALIDITY_DAYS} days`);
+  if (days > maxValidityDays) errors.push(`offers are valid for at most ${maxValidityDays} days`);
 
   const banned = findBannedKeyword(`${draft.title} ${draft.description} ${draft.brand ?? ''}`);
   if (banned) errors.push(`"${banned}" is not allowed: regulated goods are excluded from the marketplace`);
