@@ -1,4 +1,4 @@
-import { decodeEvent, type DecodedEvent, type RawEvent } from './decode.js';
+import { decodeEventSafe, type DecodedEvent, type RawEvent } from './decode.js';
 import type { Projector } from './projector.js';
 import {
   DEFAULT_INDEXER_BATCH_LEDGERS, DEFAULT_INDEXER_BATCH_MIN_LEDGERS, DEFAULT_INDEXER_BATCH_TARGET_MS,
@@ -28,6 +28,8 @@ export interface CursorStore {
 export interface EventSink {
   /** Stores the raw event idempotently (ChainEvent table). */
   saveRaw(raw: RawEvent): Promise<void>;
+  /** Records an event that failed to decode so indexing can continue (#257). */
+  saveDeadLetter?(raw: RawEvent, error: string): Promise<void>;
 }
 
 /**
@@ -169,7 +171,12 @@ export class Indexer {
       await this.adjustBatch(retries === 0 && elapsedMs <= (this.options.batchTargetMs ?? DEFAULT_INDEXER_BATCH_TARGET_MS));
       for (const raw of raws) {
         await this.sink.saveRaw(raw);
-        const ev = decodeEvent(raw);
+        const decoded = decodeEventSafe(raw);
+        if (!decoded.ok) {
+          await this.sink.saveDeadLetter?.(raw, decoded.error);
+          continue;
+        }
+        const ev = decoded.event;
         if (ev && (await this.projector.apply(ev))) {
           processed++;
           if (this.onApplied) await this.onApplied(ev).catch((e: Error) => console.error(`[indexer] onApplied ${ev.contract}.${ev.event}: ${e.message}`));

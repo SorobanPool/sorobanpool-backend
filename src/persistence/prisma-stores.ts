@@ -309,7 +309,7 @@ export class PrismaReadStore implements ReadStore {
       state: p.state as PoolState, totalUnits: p.totalUnits, receivedUnits: p.receivedUnits, currentTierIdx: p.currentTierIdx,
       finalUnitPrice: p.finalUnitPrice ? fromDec(p.finalUnitPrice) : 0n, escrowBalance: fromDec(p.escrowBalance),
       frozenAmount: fromDec(p.frozenAmount), advancePaid: fromDec(p.advancePaid), filledAt: p.filledAt,
-      acceptedAt: p.acceptedAt, dispatchedAt: p.dispatchedAt, deliveredAt: p.deliveredAt, pickedUnits: p.pickedUnits,
+      acceptedAt: p.acceptedAt, dispatchedAt: p.dispatchedAt, deliveredAt: p.deliveredAt, settledAt: p.settledAt, closedAt: p.closedAt, pickedUnits: p.pickedUnits,
       supplierNet: fromDec(p.supplierNet), platformFee: fromDec(p.platformFee), organizerFee: fromDec(p.organizerFee), endedAt: p.endedAt,
       allocationPending: p.allocationPending, refundsPushed: p.refundsPushed, lastEventLedger: p.lastEventLedger,
     };
@@ -326,7 +326,7 @@ export class PrismaReadStore implements ReadStore {
       state: r.state, totalUnits: r.totalUnits, receivedUnits: r.receivedUnits, currentTierIdx: r.currentTierIdx,
       finalUnitPrice: r.finalUnitPrice > 0n ? toDec(r.finalUnitPrice) : null, escrowBalance: toDec(r.escrowBalance),
       frozenAmount: toDec(r.frozenAmount), advancePaid: toDec(r.advancePaid), filledAt: r.filledAt, acceptedAt: r.acceptedAt,
-      dispatchedAt: r.dispatchedAt, deliveredAt: r.deliveredAt, pickedUnits: r.pickedUnits,
+      dispatchedAt: r.dispatchedAt, deliveredAt: r.deliveredAt, settledAt: r.settledAt, closedAt: r.closedAt, pickedUnits: r.pickedUnits,
       supplierNet: toDec(r.supplierNet), platformFee: toDec(r.platformFee), organizerFee: toDec(r.organizerFee), endedAt: r.endedAt,
       allocationPending: r.allocationPending, refundsPushed: r.refundsPushed, lastEventLedger: r.lastEventLedger,
     };

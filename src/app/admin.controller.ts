@@ -280,6 +280,72 @@ export class AdminController {
     };
   }
 
+  /**
+   * Per-pool escrow totals from the read model (#254). Admin-only; matches `reconcile` output (`escrowBalance` in stroops).
+   */
+  @Roles('ADMIN') @Get('admin/pools/escrow')
+  async poolEscrowTotals(@Query('state') state?: string) {
+    const pools = await this.s.prisma.pool.findMany({
+      where: state ? { state } : undefined,
+      select: { id: true, state: true, escrowBalance: true, frozenAmount: true, advancePaid: true, lastEventLedger: true },
+      orderBy: { id: 'asc' },
+    });
+    let totalEscrowStroops = 0n;
+    const items = pools.map((p) => {
+      const escrowStroops = BigInt(p.escrowBalance.toFixed(0));
+      totalEscrowStroops += escrowStroops;
+      return {
+        poolId: p.id.toString(),
+        state: p.state,
+        escrowBalance: escrowStroops.toString(),
+        frozenAmount: BigInt(p.frozenAmount.toFixed(0)).toString(),
+        advancePaid: BigInt(p.advancePaid.toFixed(0)).toString(),
+        lastEventLedger: p.lastEventLedger,
+      };
+    });
+    return { totalEscrowBalance: totalEscrowStroops.toString(), pools: items };
+  }
+
+  /** Inspect dead-lettered chain events that failed to decode (#257). */
+  @Roles('ADMIN') @Get('admin/indexer/dead-letters')
+  async listDeadLetters(@Query('includeResolved') includeResolved?: string) {
+    const rows = await this.s.prisma.chainEventDeadLetter.findMany({
+      where: includeResolved === 'true' ? undefined : { resolvedAt: null },
+      orderBy: [{ ledger: 'asc' }, { createdAt: 'asc' }],
+      take: 100,
+    });
+    return { deadLetters: rows };
+  }
+
+  /** Retry decoding a dead-lettered chain event (#257). */
+  @Roles('ADMIN') @Post('admin/indexer/dead-letters/:id/retry') @HttpCode(200)
+  async retryDeadLetter(@Param('id') id: string) {
+    const row = await this.s.prisma.chainEventDeadLetter.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('dead-letter event not found');
+    const { decodeEventSafe } = await import('../indexer/decode.js');
+    const decoded = decodeEventSafe({
+      id: row.id,
+      ledger: row.ledger,
+      ledgerClosedAt: row.ledgerClosedAt,
+      contractId: row.contractId,
+      topic: Array.isArray(row.topic) ? (row.topic as string[]) : [],
+      value: row.value,
+    });
+    const now = this.s.now();
+    if (!decoded.ok) {
+      await this.s.prisma.chainEventDeadLetter.update({
+        where: { id },
+        data: { attempts: { increment: 1 }, error: decoded.error, lastErrorAt: now, retriedAt: now },
+      });
+      return { id, resolved: false, error: decoded.error };
+    }
+    await this.s.prisma.chainEventDeadLetter.update({
+      where: { id },
+      data: { attempts: { increment: 1 }, retriedAt: now, resolvedAt: now },
+    });
+    return { id, resolved: true, event: decoded.event ? `${decoded.event.contract}.${decoded.event.event}` : null };
+  }
+
   @Roles('ADMIN') @Post('admin/offers/:id/takedown') @HttpCode(200)
   async takedown(@CurrentUser() admin: AuthedUser, @Param('id') id: string, @Body() body: unknown) {
     const b = parse(z.object({ reason: z.string().min(1).max(200).optional() }), body ?? {});

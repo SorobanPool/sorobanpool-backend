@@ -41,6 +41,14 @@ Events between the cursor and `oldestLedger` must come from an archive source:
    Run this from a deployment checkout with the compiled `dist/indexer/backfill-cli.js` and database environment
    configured. The command processes only unprocessed `ChainEvent` rows, reports progress, and does not change the
    live cursor. Re-running a completed range is safe.
+
+## Reorg-like replays (#256)
+Re-reading a ledger range (either via `backfill` or by resetting `IndexerCursor.lastLedger` to an earlier ledger)
+is safe and idempotent per event ID:
+- `ChainEvent` upserts raw events by `id`.
+- `Projector.apply` checks `markProcessed(ev.id, ...)` inside the read-model transaction and returns `false` without
+  re-applying handlers when the event ID has already been projected.
+- Replaying the same ledger range twice therefore produces no duplicate projections or balance changes.
 4. Set `IndexerCursor.lastLedger` to the last ledger you imported, inside the retention window, and restart the indexer.
 5. Run the `reconcile` job and confirm there is no escrow mismatch.
 

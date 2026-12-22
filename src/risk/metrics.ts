@@ -29,6 +29,10 @@ export interface PoolFact {
   indexedAt: Date;
   endedAt: Date | null;
   deliveredAt?: Date | null;
+  closedAt?: Date | null;
+  acceptedAt?: Date | null;
+  dispatchedAt?: Date | null;
+  settledAt?: Date | null;
 }
 
 export interface DisputeFact {
@@ -147,8 +151,9 @@ export function riskScoreComponents(pools: readonly PoolFact[], disputes: readon
 
   for (const pool of pools) {
     const entry = perSupplier.get(pool.supplier) ?? { delivered: 0, failed: 0, completed: 0, disputed: 0 };
-    const endedInWindow = pool.endedAt !== null && pool.endedAt.getTime() >= since;
-    const deliveredAt = pool.deliveredAt ?? (DELIVERED.has(pool.state) ? pool.endedAt ?? pool.indexedAt : null);
+    const closedAt = pool.closedAt ?? pool.endedAt;
+    const endedInWindow = closedAt !== null && closedAt.getTime() >= since;
+    const deliveredAt = pool.deliveredAt ?? (DELIVERED.has(pool.state) ? (pool.settledAt ?? closedAt ?? pool.indexedAt) : null);
     const deliveredInWindow = deliveredAt !== null && deliveredAt.getTime() >= since;
     const isFailed = FAILED.has(pool.state);
     const isCompleted = isFailed || pool.state === 'Settled';
@@ -242,8 +247,9 @@ export function riskRates(pools: readonly PoolFact[], disputes: readonly Dispute
     };
     for (const days of [7, 30] as const) {
       const since = now.getTime() - days * DAY;
-      const endedInWindow = pool.endedAt !== null && pool.endedAt.getTime() >= since;
-      const deliveredAt = pool.deliveredAt ?? (DELIVERED.has(pool.state) ? pool.endedAt ?? pool.indexedAt : null);
+      const closedAt = pool.closedAt ?? pool.endedAt;
+      const endedInWindow = closedAt !== null && closedAt.getTime() >= since;
+      const deliveredAt = pool.deliveredAt ?? (DELIVERED.has(pool.state) ? (pool.settledAt ?? closedAt ?? pool.indexedAt) : null);
       const deliveredInWindow = deliveredAt !== null && deliveredAt.getTime() >= since;
       const isFailed = FAILED.has(pool.state);
       const isCompleted = isFailed || pool.state === 'Settled';
@@ -308,7 +314,10 @@ export function riskOverview(pools: readonly PoolFact[], disputes: readonly Disp
   const poolsByState: Record<string, number> = {};
   for (const p of pools) poolsByState[p.state] = (poolsByState[p.state] ?? 0) + 1;
 
-  const ended7d = pools.filter((p) => p.endedAt && p.endedAt.getTime() >= since && (FAILED.has(p.state) || p.state === 'Settled'));
+  const ended7d = pools.filter((p) => {
+    const closed = p.closedAt ?? p.endedAt;
+    return closed && closed.getTime() >= since && (FAILED.has(p.state) || p.state === 'Settled');
+  });
   const failed7d = ended7d.filter((p) => FAILED.has(p.state)).length;
   const failureRate7d = ratio(failed7d, ended7d.length);
 

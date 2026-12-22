@@ -34,6 +34,19 @@ export function decodeEvent(raw: RawEvent): DecodedEvent | null {
   return { id: raw.id, ledger: raw.ledger, closedAt: new Date(raw.ledgerClosedAt), contractId: raw.contractId, contract, event, key, data: native(raw.value) };
 }
 
+export type DecodeResult =
+  | { ok: true; event: DecodedEvent | null }
+  | { ok: false; error: string };
+
+/** Non-throwing wrapper around `decodeEvent` so malformed XDR does not stall indexing (#257). */
+export function decodeEventSafe(raw: RawEvent): DecodeResult {
+  try {
+    return { ok: true, event: decodeEvent(raw) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export const bigintOrUndefined = (v: unknown): bigint | undefined => {
   try { return BigInt(v as bigint | number | string); } catch { return undefined; }
 };

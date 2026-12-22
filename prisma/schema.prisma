@@ -238,6 +238,8 @@ model Pool {
   acceptedAt       DateTime?
   dispatchedAt     DateTime?
   deliveredAt      DateTime?
+  settledAt        DateTime?
+  closedAt         DateTime?
   pickedUnits      Int      @default(0)
   /// Recorded from the `settled` event so statements and the risk dashboard never recompute fees.
   supplierNet      Decimal  @default(0) @db.Decimal(38, 7)
@@ -443,6 +445,24 @@ model ChainEvent {
 
   @@index([ledger])
   @@index([closedAt, poolId])
+}
+
+model ChainEventDeadLetter {
+  id           String    @id
+  ledger       Int
+  contractId   String
+  topic        Json
+  value        String
+  ledgerClosedAt String
+  error        String
+  attempts     Int       @default(1)
+  lastErrorAt  DateTime  @default(now())
+  retriedAt    DateTime?
+  resolvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([ledger])
+  @@index([resolvedAt, createdAt])
 }
 
 model IndexerCursor {

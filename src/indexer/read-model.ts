@@ -23,6 +23,8 @@ export interface PoolRow {
   acceptedAt: Date | null;
   dispatchedAt: Date | null;
   deliveredAt: Date | null;
+  settledAt: Date | null;
+  closedAt: Date | null;
   pickedUnits: number;
   /** From the `settled` event: what the supplier, the platform and the organizer were paid. */
   supplierNet: bigint;
