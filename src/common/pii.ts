@@ -113,3 +113,69 @@ export function scrubEvent<T extends object>(event: T): T {
   for (const v of e.exception?.values ?? []) if (v.value !== undefined) v.value = scrubText(v.value);
   return event;
 }
+
+/**
+ * Display names (#236). They are shown on pool pages and share cards, so they are normalised once, on the way in:
+ *
+ * 1. Unicode NFC, so the same visible name is stored the same way.
+ * 2. Whitespace of any kind (tab, newline, no-break and ideographic space) is trimmed and each run collapses to one
+ *    space.
+ * 3. Rejected outright:
+ *    - C0/C1 control characters;
+ *    - bidirectional overrides, embeddings, isolates and marks (U+202A–U+202E, U+2066–U+2069, U+200E/F, U+061C),
+ *      which can reorder the text around a name;
+ *    - invisible characters (zero-width space, word joiner, BOM, soft hyphen).
+ *    ZWJ/ZWNJ stay allowed: emoji sequences and several scripts need them.
+ * 4. Character rules: letters and marks of any script, digits, spaces, emoji and `. ' ’ - _ & ( ) ,`. At least one
+ *    letter is required, so a name cannot be only digits or punctuation. Five or more stacked combining marks are
+ *    refused (text that overflows the line above and below).
+ * 5. Length: 2 to 50 visible characters (grapheme clusters), and at most 200 UTF-16 units in storage.
+ */
+export const DISPLAY_NAME_MIN = 2;
+export const DISPLAY_NAME_MAX = 50;
+export const DISPLAY_NAME_MAX_UNITS = 200;
+
+export type DisplayNameError =
+  | 'DISPLAY_NAME_EMPTY'
+  | 'DISPLAY_NAME_TOO_SHORT'
+  | 'DISPLAY_NAME_TOO_LONG'
+  | 'DISPLAY_NAME_CONTROL_CHARACTER'
+  | 'DISPLAY_NAME_BIDI_CHARACTER'
+  | 'DISPLAY_NAME_INVISIBLE_CHARACTER'
+  | 'DISPLAY_NAME_DISALLOWED_CHARACTER'
+  | 'DISPLAY_NAME_NO_LETTER'
+  | 'DISPLAY_NAME_STACKED_MARKS';
+
+export type DisplayNameResult = { ok: true; value: string } | { ok: false; error: DisplayNameError };
+
+// Tab, LF, VT, FF, CR are whitespace (pasted names), handled by the collapse step; other controls are rejected.
+const CONTROL = /[\u0000-\u0008\u000E-\u001F\u007F-\u0084\u0086-\u009F]/u;
+const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+const INVISIBLE = /[\u00AD\u180E\u200B\u2060-\u2064\uFEFF]/u;
+const WHITESPACE_RUN = /[\s\u0085\u180E]+/gu;
+const ALLOWED = /^(?:[\p{L}\p{M}\p{N} .'’\-_&(),\u200C\u200D\uFE0F]|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator})+$/u;
+const STACKED_MARKS = /\p{M}{5,}/u;
+
+const graphemes = (s: string): number => {
+  const Segmenter = (Intl as { Segmenter?: new (l?: string, o?: { granularity: 'grapheme' }) => { segment(s: string): Iterable<unknown> } }).Segmenter;
+  if (!Segmenter) return Array.from(s).length;
+  let n = 0;
+  for (const _ of new Segmenter(undefined, { granularity: 'grapheme' }).segment(s)) n++;
+  return n;
+};
+
+export function normalizeDisplayName(raw: string): DisplayNameResult {
+  const nfc = raw.normalize('NFC');
+  if (BIDI.test(nfc)) return { ok: false, error: 'DISPLAY_NAME_BIDI_CHARACTER' };
+  if (CONTROL.test(nfc)) return { ok: false, error: 'DISPLAY_NAME_CONTROL_CHARACTER' };
+  if (INVISIBLE.test(nfc)) return { ok: false, error: 'DISPLAY_NAME_INVISIBLE_CHARACTER' };
+  const value = nfc.replace(WHITESPACE_RUN, ' ').trim();
+  if (!value) return { ok: false, error: 'DISPLAY_NAME_EMPTY' };
+  if (!ALLOWED.test(value)) return { ok: false, error: 'DISPLAY_NAME_DISALLOWED_CHARACTER' };
+  if (STACKED_MARKS.test(value)) return { ok: false, error: 'DISPLAY_NAME_STACKED_MARKS' };
+  if (!/\p{L}/u.test(value)) return { ok: false, error: 'DISPLAY_NAME_NO_LETTER' };
+  const length = graphemes(value);
+  if (length < DISPLAY_NAME_MIN) return { ok: false, error: 'DISPLAY_NAME_TOO_SHORT' };
+  if (length > DISPLAY_NAME_MAX || value.length > DISPLAY_NAME_MAX_UNITS) return { ok: false, error: 'DISPLAY_NAME_TOO_LONG' };
+  return { ok: true, value };
+}

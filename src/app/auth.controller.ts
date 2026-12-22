@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Inject, Patch, Post, Put, Query } from '@nestjs/common';
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
 import { credentialIdBytes, p256PublicKeyFromCose, WalletKeyError } from '../wallets/smart-wallet.js';
-import { mask } from '../common/pii.js';
+import { mask, normalizeDisplayName } from '../common/pii.js';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { AuthError } from '../auth/otp.service.js';
@@ -99,6 +99,14 @@ export class AuthController {
 
 const challenges = new Map<string, { nonce: string; expires: number }>();
 
+/** #236: one normalisation for display names; the failure code is returned as the field's message. */
+export const displayNameSchema = z.string().max(1000).transform((raw, ctx) => {
+  const r = normalizeDisplayName(raw);
+  if (r.ok) return r.value;
+  ctx.addIssue({ code: 'custom', message: r.error });
+  return z.NEVER;
+});
+
 @Controller()
 export class UsersController {
   constructor(@Inject(SERVICES) private readonly s: Services) {}
@@ -111,7 +119,7 @@ export class UsersController {
 
   @Patch('me')
   async update(@CurrentUser() u: AuthedUser, @Body() body: unknown) {
-    const b = parse(z.object({ displayName: z.string().min(1).max(80).optional(), language: z.enum(['EN', 'PCM', 'HA', 'YO', 'IG']).optional() }), body);
+    const b = parse(z.object({ displayName: displayNameSchema.optional(), language: z.enum(['EN', 'PCM', 'HA', 'YO', 'IG']).optional() }), body);
     await this.s.prisma.user.update({ where: { id: u.id }, data: b });
     return this.me(u);
   }
