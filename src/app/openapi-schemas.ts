@@ -60,6 +60,7 @@ export const API_SCHEMAS: Record<string, JsonSchema> = {
       shareSlug: { type: ['string', 'null'] },
       offerId: { type: ['string', 'null'] },
       totalUnits: { type: 'integer' },
+      nextTierUnitsRemaining: { type: ['integer', 'null'], description: 'Units remaining until the next pricing tier, or null if at the highest tier' },
       moq: { type: 'integer' },
       progressPct: { type: 'integer', minimum: 0, maximum: 100 },
       fillDeadline: { type: 'string', format: 'date-time' },

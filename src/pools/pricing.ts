@@ -100,6 +100,13 @@ export interface CommitQuote {
   nextBreak: { minUnits: number; unitPrice: bigint; unitsToGo: number } | null;
 }
 
+/** Units remaining until the next pricing tier, or null if already at the highest tier. */
+export function nextTierUnitsRemaining(tiers: readonly Tier[], totalUnits: number): number | null {
+  const nextIdx = (tierIndex(tiers, totalUnits) ?? -1) + 1;
+  const next = tiers[nextIdx];
+  return next ? Math.max(0, next.minUnits - totalUnits) : null;
+}
+
 /** Everything the "before you pay" screen shows. */
 export function quote(tiers: readonly Tier[], totalUnits: number, units: number): CommitQuote {
   const amountNow = quoteCommit(tiers, totalUnits, units);
