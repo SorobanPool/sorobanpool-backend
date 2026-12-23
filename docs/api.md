@@ -25,6 +25,8 @@ Offer create/update accepts an optional `startsAt` RFC 3339 timestamp with an ex
 
 Offers must have at least two product images before publishing (#70); drafts may have fewer. Image keys must reference valid `PRODUCT` evidence owned by the supplier. Each offer's `validUntil` must be within 14 days of its effective start (`max(now, startsAt)`) on create, update, publish and refresh (#69, #244). The 14-day limit is exported as `MAX_VALIDITY_DAYS` in `src/catalog/offer-validation.ts`.
 
+Offer tiers are limited to `OFFER_MAX_TIERS` (default 5), sourced from API configuration and kept aligned with the on-chain contract. Over-capacity requests return a precise `fields.tiersNgn` validation error. Active offers from the same supplier with normalized identical titles (case and whitespace normalized) are rejected on publish; admins can authorize a draft with `POST /admin/offers/:id/duplicate-override`. Supplier daily offer view counts are available from `GET /offers/:id/views`; public detail views increment aggregate daily counters without user tracking.
+
 Public catalog endpoints (`GET /offers` and `GET /offers/:id`) return an `ETag` header and support conditional GET (#68): when the request's `If-None-Match` header matches the ETag, the server returns `304 Not Modified` with no body, saving mobile data.
 
 On publish, the server computes the category median unit price from live offers and flags those more than `PRICE_OUTLIER_FACTOR` (3) times away as outliers (#65). The flag is stored as `priceOutlierFlag` on the offer and returned in the publish response. Flagged offers can still be published but are marked for review in the admin offer list.

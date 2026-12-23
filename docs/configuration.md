@@ -73,6 +73,11 @@ file/env-backed secrets on `SIGHUP` (`SecretCache.reload()`); a restart is the s
 | `METRICS_TOKEN` | optional | **secret** | api | Bearer token for /v1/metrics; at least 16 characters. Required to scrape in production. |
 | `RATE_LIMIT_PER_MIN` | `300` | no | api | Requests per minute per client. |
 | `RATE_LIMIT_AUTH_PER_MIN` | `20` | no | api | Stricter per-minute request limit for authentication routes. |
+| `RATE_LIMIT_ADMIN_PER_MIN` | `600` | no | api | Requests per minute for authenticated admins. |
+| `RATE_LIMIT_ARBITER_PER_MIN` | `400` | no | api | Requests per minute for authenticated arbiters. |
+| `RATE_LIMIT_SUPPLIER_PER_MIN` | `300` | no | api | Requests per minute for authenticated suppliers. |
+| `RATE_LIMIT_TRADER_PER_MIN` | `200` | no | api | Requests per minute for authenticated traders. |
+| `OFFER_MAX_TIERS` | `5` | no | api | Maximum tiers accepted for an offer; keep aligned with the on-chain contract limit. |
 | `SPONSOR_MIN_XLM` | `100` | no | worker | Fallback alert floor: used when there are no sponsored transactions to measure a spend rate from. |
 | `SPONSOR_MIN_RUNWAY_DAYS` | `7` | no | worker | The maintenance job alerts when the sponsor balance covers fewer days than this at the recent average spend. |
 | `KEEPER_EMBEDDED` | `false` | no | api | Run the keeper and maintenance jobs inside the api process (single-process dev setups). |

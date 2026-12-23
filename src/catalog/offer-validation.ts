@@ -11,6 +11,10 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 /** Prices more than this multiple away from the category median are flagged for human review. */
 export const PRICE_OUTLIER_FACTOR = 3;
 
+export function normalizeOfferTitle(title: string): string {
+  return title.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
 export interface CategoryInfo {
   id: string;
   nameEn: string;
@@ -94,9 +98,9 @@ export interface ValidationResult {
   flags: string[];
 }
 
-export function validateTiers(tiers: readonly Tier[], moq: number, maxUnits: number): string[] {
+export function validateTiers(tiers: readonly Tier[], moq: number, maxUnits: number, maxTiers = MAX_TIERS): string[] {
   const errors: string[] = [];
-  if (tiers.length < 1 || tiers.length > MAX_TIERS) errors.push(`tiers must have 1 to ${MAX_TIERS} entries`);
+  if (tiers.length < 1 || tiers.length > maxTiers) errors.push(`tiers must have 1 to ${maxTiers} entries`);
   tiers.forEach((t, i) => {
     if (t.unitPrice <= 0n) errors.push(`tier ${i + 1}: price must be positive`);
     if (t.minUnits <= 0) errors.push(`tier ${i + 1}: minUnits must be positive`);
@@ -131,9 +135,9 @@ export function validateOffer(
   draft: OfferDraft,
   now: Date,
   categoryMedianPrice?: bigint,
-  options?: { isDraft?: boolean },
+  options?: { isDraft?: boolean; maxTiers?: number },
 ): ValidationResult {
-  const errors = validateTiers(draft.tiers, draft.moq, draft.maxUnits);
+  const errors = validateTiers(draft.tiers, draft.moq, draft.maxUnits, options?.maxTiers ?? MAX_TIERS);
   const flags: string[] = [];
 
   const categoryRule = CATEGORY_VALIDATION_RULES[draft.category];
